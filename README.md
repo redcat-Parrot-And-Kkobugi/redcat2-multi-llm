@@ -29,8 +29,10 @@ cp .env.example .env            # fill the token for your engine (claude: CLAUDE
 ```
 
 **Swap the engine, keep everything else.** `--engine <id>` (or `ENGINE=<id>` in `.env`) picks the
-LLM runtime: `claude` (default), `glm` and `anthropic-compat` (still the claude binary → lossless),
-`qwen`, `codex`, `openai-generic`. The whole methodology, memory, oversight and HTB plumbing are
+LLM runtime: `claude` (default), `glm`/`anthropic-compat`/`kimi` (still the claude binary → lossless),
+native `qwen` / `gemini` / `codex`, or any OpenAI-compatible endpoint via `openai-generic` or a
+**named preset** (`openrouter`, `deepseek`, `dashscope`, `groq`, `together`, `mistral`, `ollama` —
+just set that provider's key). The whole methodology, memory, oversight and HTB plumbing are
 engine-agnostic — only the agent runtime changes. Full matrix, per-engine `.env` keys and how to add
 one: [`docs/ENGINES.md`](docs/ENGINES.md).
 
@@ -127,7 +129,8 @@ redcat2/
     tools_log.sh             shared logs/tools.jsonl readers (rc2_tl_*)
     env.sh                   .env loading, SecLists
     engines.sh               pluggable LLM-engine layer: select/validate + reactive guard
-    engines/*.sh             one profile per engine (claude, anthropic-compat, glm, qwen, codex, openai-generic)
+    engines/*.sh             one profile per engine (claude, anthropic-compat, glm, qwen, gemini, codex, openai-generic)
+    engines/_providers.sh    named API presets (openrouter/deepseek/kimi/… → generic engine)
     htb.sh                   token refresh, machine resolve/spawn, VPN pre-flight, flag watcher
     run.sh                   run-dir scaffold, prompt assembly, resilient run loop
     hook_log.sh              force-log every tool call + result; anti-DoS repeat guard (claude)

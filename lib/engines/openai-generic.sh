@@ -17,15 +17,21 @@
 
 ENGINE_ID="openai-generic"
 
-# Map our OAI_* knobs onto the env qwen-code / OpenAI SDK reads.
-export OPENAI_BASE_URL="${OPENAI_BASE_URL:-${OAI_BASE_URL:-}}"
-export OPENAI_API_KEY="${OPENAI_API_KEY:-${OAI_API_KEY:-}}"
-export QWEN_MODEL="${QWEN_MODEL:-${OAI_MODEL:-}}"
+# Map our OAI_* knobs (and, when reached via a named preset, the preset's base/model/key) onto the
+# env qwen-code / the OpenAI SDK read. Explicit OPENAI_*/OAI_* always win over a preset default.
+export OPENAI_BASE_URL="${OPENAI_BASE_URL:-${OAI_BASE_URL:-${RC2_PRESET_BASE:-}}}"
+if [ -n "${OPENAI_API_KEY:-${OAI_API_KEY:-}}" ]; then
+  export OPENAI_API_KEY="${OPENAI_API_KEY:-${OAI_API_KEY}}"
+elif [ -n "${RC2_PRESET_KEYENV:-}" ]; then
+  export OPENAI_API_KEY="${!RC2_PRESET_KEYENV:-}"
+fi
+export QWEN_MODEL="${QWEN_MODEL:-${OAI_MODEL:-${RC2_PRESET_MODEL:-}}}"
+export OPENAI_MODEL="${OPENAI_MODEL:-$QWEN_MODEL}"
 
 . "$RC2_ROOT/lib/engines/qwen.sh"
 
 ENGINE_ID="openai-generic"
-ENGINE_DEFAULT_MODEL="${OAI_MODEL:-${ENGINE_DEFAULT_MODEL}}"
+ENGINE_DEFAULT_MODEL="${OAI_MODEL:-${RC2_PRESET_MODEL:-${QWEN_MODEL:-${ENGINE_DEFAULT_MODEL}}}}"
 
 engine_check() {
   local bin="${QWEN_BIN:-qwen}"

@@ -28,8 +28,35 @@ its PreToolUse/PostToolUse hooks); the other engines pipe their native output th
 | `anthropic-compat` | `claude` | any Anthropic-compatible endpoint | ✅ Task | ✅ hook (blocks) | **lossless** |
 | `glm` | `claude` | Zhipu GLM (bigmodel.cn) | ✅ Task | ✅ hook (blocks) | **lossless** |
 | `qwen` | `qwen` | qwen-code (DashScope / OpenAI) | ➖ inline | ⚠️ reactive (kills) | native adapter |
+| `gemini` | `gemini` | Google Gemini CLI | ➖ inline | ⚠️ reactive (kills) | native adapter |
 | `codex` | `codex` | OpenAI Codex | ➖ inline | ⚠️ reactive (kills) | native adapter |
 | `openai-generic` | `qwen` | any OpenAI-compatible endpoint | ➖ inline | ⚠️ reactive (kills) | native adapter |
+
+### Named presets (no new engine file)
+
+`ENGINE=<preset>` resolves through a small provider table (`lib/engines/_providers.sh`) onto the
+generic `openai-generic` or `anthropic-compat` engine, picking the endpoint + a default model for
+you — you only set that provider's key. Add a provider = one row in that table.
+
+| preset | runs on | endpoint | key | default model |
+|---|---|---|---|---|
+| `openrouter` | openai-generic | openrouter.ai | `OPENROUTER_API_KEY` | `qwen/qwen-2.5-coder-32b-instruct` |
+| `deepseek` | openai-generic | api.deepseek.com | `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `dashscope` | openai-generic | dashscope-intl (Alibaba) | `DASHSCOPE_API_KEY` | `qwen3-coder-plus` |
+| `groq` | openai-generic | api.groq.com | `GROQ_API_KEY` | `moonshotai/kimi-k2-instruct` |
+| `together` | openai-generic | api.together.xyz | `TOGETHER_API_KEY` | `Qwen/Qwen2.5-Coder-32B-Instruct` |
+| `mistral` | openai-generic | api.mistral.ai | `MISTRAL_API_KEY` | `codestral-latest` |
+| `ollama` | openai-generic | localhost:11434 | `OLLAMA_API_KEY` (any value) | `qwen2.5-coder:7b` |
+| `kimi` / `moonshot` | **anthropic-compat** | api.moonshot.ai | `MOONSHOT_API_KEY` | `kimi-k2-0905-preview` |
+
+```bash
+./hunt --engine openrouter Blizzard                 # OpenRouter (set OPENROUTER_API_KEY)
+./hunt --engine deepseek Blizzard deepseek-reasoner # override the model as the 2nd arg
+ENGINE=kimi ./hunt 10.10.11.42                       # Kimi via the claude binary (lossless)
+```
+
+Engine resolution order: `lib/engines/<id>.sh` if it exists, else a named preset, else an error
+that lists both sets.
 
 **Lossless** = still the `claude` binary, only the HTTP endpoint + token change, so hooks, Task
 sub-agents and stream-json all keep working. This is the lowest-risk way to run a different model
@@ -78,6 +105,11 @@ your installed version without editing code:
 | `QWEN_YOLO_FLAG` | `--yolo` | auto-approve tools (solver only; the reviewer omits it) |
 | `QWEN_OUTPUT_ARGS` | *(empty)* | set e.g. `--output-format stream-json` if your qwen supports it, for richer per-tool logging; empty = plain text, always works |
 | `QWEN_EXTRA_ARGS` | *(empty)* | any extra flags |
+
+**gemini** — gemini login or `GEMINI_API_KEY`/`GOOGLE_API_KEY`. Optional `GEMINI_MODEL`
+(default `gemini-2.5-pro`); same config-driven flags as qwen under the `GEMINI_*` prefix
+(`GEMINI_BIN`, `GEMINI_PROMPT_FLAG`, `GEMINI_MODEL_FLAG`, `GEMINI_YOLO_FLAG`, `GEMINI_OUTPUT_ARGS`,
+`GEMINI_EXTRA_ARGS`).
 
 **codex** — codex login (`codex login`) or `OPENAI_API_KEY`. Optional `CODEX_MODEL`
 (default `gpt-5-codex`).

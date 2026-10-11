@@ -17,7 +17,14 @@
 ENGINE_ID="${ENGINE_ID:-anthropic-compat}"
 . "$RC2_ROOT/lib/engines/claude.sh"          # inherit launch/prepare/review (the claude binary)
 ENGINE_ID="${ENGINE_ID:-anthropic-compat}"   # claude.sh keeps our id (it uses := on ENGINE_ID)
-ENGINE_DEFAULT_MODEL="${ANTHROPIC_MODEL:-${ENGINE_DEFAULT_MODEL}}"
+
+# When reached via a named preset (ENGINE=kimi/…), take the endpoint + model + key from the preset
+# (rc2_provider_lookup), unless the user set the ANTHROPIC_* vars explicitly (those win).
+export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-${RC2_PRESET_BASE:-}}"
+if [ -z "${ANTHROPIC_AUTH_TOKEN:-}" ] && [ -n "${RC2_PRESET_KEYENV:-}" ]; then
+  export ANTHROPIC_AUTH_TOKEN="${!RC2_PRESET_KEYENV:-}"
+fi
+ENGINE_DEFAULT_MODEL="${ANTHROPIC_MODEL:-${RC2_PRESET_MODEL:-${ENGINE_DEFAULT_MODEL}}}"
 
 # Override auth: route the claude binary to the compatible endpoint. An OAuth token or a bare
 # ANTHROPIC_API_KEY would hijack this, so clear them and use ANTHROPIC_AUTH_TOKEN.

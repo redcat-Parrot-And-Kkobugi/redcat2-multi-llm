@@ -94,8 +94,9 @@ The system has three layers; read them together:
 
 - **The engine is `lib/engines/*.sh` (the pluggable LLM runtime).** Orthogonal to the three layers
   above: the brain/memory/team are engine-agnostic, and only the headless agent runtime changes.
-  Each profile (`claude`, `anthropic-compat`, `glm`, `qwen`, `codex`, `openai-generic`) implements a
-  small contract (`engine_check`/`engine_prepare`/`engine_launch`/`engine_review`) whose one job is
+  Each profile (`claude`, `anthropic-compat`, `glm`, `qwen`, `gemini`, `codex`, `openai-generic`,
+  plus named presets like `openrouter`/`deepseek`/`kimi` from `lib/engines/_providers.sh`) implements
+  a small contract (`engine_check`/`engine_prepare`/`engine_launch`/`engine_review`) whose one job is
   to produce the two canonical logs everything downstream reads — `logs/conv.jsonl` (stream-json
   shape) and `logs/tools.jsonl` (hook-log shape). Claude produces them natively; others normalize
   via `scripts/normalize_stream.py`. `--engine <id>` or `ENGINE=<id>`. **To change the model/runtime,

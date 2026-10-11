@@ -42,20 +42,38 @@
 #  Needs $RC2_ROOT. Sourced via bootstrap.sh (after common/env).
 # =============================================================================
 
-# rc2_engine_list — space-separated ids of the installed profiles.
-rc2_engine_list() { ls -1 "$RC2_ROOT"/lib/engines/*.sh 2>/dev/null | sed 's#.*/##; s#\.sh$##' | paste -sd' ' - ; }
+# Named API presets (openrouter/deepseek/kimi/…) — a table, not one file each.
+. "$RC2_ROOT/lib/engines/_providers.sh"
 
-# rc2_engine_select [id] — resolve + source the active profile. id defaults to $ENGINE, then claude.
+# rc2_engine_list — space-separated ids of the installed engine profiles (helpers hidden).
+rc2_engine_list() { ls -1 "$RC2_ROOT"/lib/engines/*.sh 2>/dev/null | sed 's#.*/##; s#\.sh$##' | grep -v '^_' | paste -sd' ' - ; }
+
+# rc2_engine_select [id] — resolve + source the active engine. id defaults to $ENGINE, then claude.
+# Resolution order: a profile file lib/engines/<id>.sh, else a named preset (rc2_provider_lookup)
+# that loads the generic anthropic-compat / openai-generic engine with that provider's settings.
 rc2_engine_select() {
   local id="${1:-${ENGINE:-claude}}"
   id="$(printf '%s' "$id" | tr 'A-Z' 'a-z')"
-  local f="$RC2_ROOT/lib/engines/$id.sh"
-  [ -f "$f" ] || { echo "[engine] unknown ENGINE='$id' — available: $(rc2_engine_list)" >&2; return 1; }
   # contract defaults (a profile overrides what it needs); reset fns so a missing one is caught.
   ENGINE_ID="" ENGINE_KIND="" ENGINE_SUBAGENTS=1 ENGINE_HOOKS=0 ENGINE_DEFAULT_MODEL="" ENGINE_GUARD=""
   unset -f engine_check engine_prepare engine_launch engine_review 2>/dev/null || true
-  . "$f"
-  : "${ENGINE_ID:?engine profile $f must set ENGINE_ID}"
+  unset RC2_PRESET_ID RC2_PRESET_BASE RC2_PRESET_MODEL RC2_PRESET_KEYENV 2>/dev/null || true
+  local f="$RC2_ROOT/lib/engines/$id.sh" prov kind base model keyenv
+  if [ "${id#_}" = "$id" ] && [ -f "$f" ]; then
+    . "$f"
+  elif prov="$(rc2_provider_lookup "$id" 2>/dev/null)" && [ -n "$prov" ]; then
+    IFS='|' read -r kind base model keyenv <<<"$prov"
+    export RC2_PRESET_ID="$id" RC2_PRESET_BASE="$base" RC2_PRESET_MODEL="$model" RC2_PRESET_KEYENV="$keyenv"
+    if [ "$kind" = anthropic ]; then . "$RC2_ROOT/lib/engines/anthropic-compat.sh"
+    else . "$RC2_ROOT/lib/engines/openai-generic.sh"; fi
+    ENGINE_ID="$id"
+  else
+    { echo "[engine] unknown ENGINE='$id'"
+      echo "  engines:  $(rc2_engine_list)"
+      echo "  presets:  $(rc2_provider_list)"; } >&2
+    return 1
+  fi
+  : "${ENGINE_ID:?engine profile must set ENGINE_ID}"
   # default the reactive guard on for non-hook engines, off when native hooks already guard.
   [ -z "$ENGINE_GUARD" ] && { [ "$ENGINE_HOOKS" = "1" ] && ENGINE_GUARD=0 || ENGINE_GUARD=1; }
   export RC2_ENGINE="$ENGINE_ID"
