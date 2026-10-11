@@ -64,6 +64,7 @@ block="$(cat <<EOF
 | metric | value |
 |---|---|
 | machine | ${machine_name:-?} (${os_hint:-?}, ${difficulty:-?}) |
+| engine | ${engine:-claude} |
 | orchestrator model | ${model:-?} |
 | total hunt time (wall) | $(fmt "$wall") |
 | tool activity span | ${first_ts:-?} → ${last_ts:-?} |

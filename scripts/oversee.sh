@@ -16,10 +16,11 @@
 #    OVERSEE_MODEL=sonnet scripts/oversee.sh blizzard
 # =============================================================================
 set -uo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"; . "$ROOT/lib/common.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; RC2_ROOT="$ROOT"; . "$ROOT/lib/common.sh"; . "$ROOT/lib/engines.sh"
 [ -f "$ROOT/.env" ] && { set -a; . "$ROOT/.env"; set +a; }
-unset ANTHROPIC_API_KEY
-: "${CLAUDE_CODE_OAUTH_TOKEN:?set CLAUDE_CODE_OAUTH_TOKEN in .env}"
+# Same engine as the hunt (ENGINE env), so the reviewer runs on whatever drives the solver.
+rc2_engine_select "${ENGINE:-claude}" || exit 1
+engine_check || { echo "${r:-}[oversee] engine '$RC2_ENGINE' not ready (see above)${n:-}" >&2; exit 1; }
 
 usage(){ echo "usage: oversee.sh [-s|--slug <name>] [-m|--model <model>] [-d|--directive <text>] [-i|--interval <sec>] [--oneshot] [<slug> [directive]]" >&2; }
 _slug="" _model="" _directive="" _interval="" _oneshot=""; pos=()
@@ -43,7 +44,7 @@ done
 # precedence: flag > env > default. Empty slug → newest run (so `-d "…"` alone works).
 NAME="$_slug"
 OP_NOTE="${_directive:-${OP_NOTE:-}}"
-MODEL="${_model:-${OVERSEE_MODEL:-opus}}"
+MODEL="${_model:-${OVERSEE_MODEL:-$ENGINE_DEFAULT_MODEL}}"
 INTERVAL="${_interval:-${OVERSEE_INTERVAL:-600}}"
 [ -n "$_oneshot" ] && ONESHOT=1
 RUNDIR="$(rc2_resolve_rundir "$NAME")"
@@ -62,7 +63,7 @@ build_digest(){
   [ -n "${OP_NOTE:-}" ] && { echo "## OPERATOR DIRECTIVE (human — HIGHEST priority). Relay to the solver and keep nudging (not on-track) until it actually follows this:"; echo "  $OP_NOTE"; echo; }
   echo "# HUNT DIGEST"
   echo "machine=${machine_name:-$NAME} ip=${target_ip:-?} os=${os_hint:-?} difficulty=${difficulty:-?} elapsed=${elapsed}"
-  echo "hunt_running=$(pgrep -f "hunt .*$NAME|claude -p .*$NAME" >/dev/null 2>&1 && echo yes || echo no)"
+  echo "hunt_running=$(pgrep -f "hunt .*$NAME|(claude|qwen|codex) .*$NAME" >/dev/null 2>&1 && echo yes || echo no)"
   echo
   echo "## flags.txt"; sed 's/^/  /' "$RUNDIR/flags.txt" 2>/dev/null
   echo
@@ -101,15 +102,9 @@ build_digest(){
   fi
 }
 
-# _oversee_review <model> — run one reviewer pass ($1=model, digest on stdin), verdict (or error text) on stdout.
-_oversee_review(){
-  timeout 300 claude -p \
-      "This is a hunt digest to review. Per the OVERSEER instructions: first judge whether the trajectory is progressing from the logs + living files, then Read 2-4 relevant screenshots from '## recent images' (images render natively), Read raw logs if needed, synthesize, and output ONLY the verdict in the specified format. Read-only tools only (Read/Glob/Grep).
----
-$(cat)" \
-      --model "$1" --append-system-prompt "$(cat "$SYS")" \
-      --allowedTools "Read Glob Grep" 2>&1
-}
+# _oversee_review <model> — run one reviewer pass ($1=model, digest on stdin), verdict (or error text)
+# on stdout, via the active engine's read-only reviewer (lib/engines/<id>.sh: engine_review).
+_oversee_review(){ engine_review "$1" "$SYS"; }
 # _oversee_failed <rc> <verdict-text> — 0(true) if the review call failed (non-zero or an error signature).
 _oversee_failed(){ [ "$1" -ne 0 ] && return 0; printf '%s' "$2" | grep -qiE 'API Error|safeguards flagged|\[cyber\]|Request ID|reviewer call failed'; }
 _oversee_cyber(){ printf '%s' "$1" | grep -qiE 'safeguards flagged|\[cyber\]|Cyber Verification'; }

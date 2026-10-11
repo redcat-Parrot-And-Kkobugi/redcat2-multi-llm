@@ -5,6 +5,7 @@
 #    common.sh    colors, run-dir resolve, time + flag helpers
 #    tools_log.sh shared logs/tools.jsonl readers
 #    env.sh       .env loading, SecLists
+#    engines.sh   pluggable LLM-engine layer (claude/glm/qwen/codex/… profiles)
 #    htb.sh       token refresh, machine resolve/spawn, VPN, flag watcher
 #    run.sh       run-dir scaffold, prompt assembly, resilient run loop
 #  Fully standalone: HTB API client, HAR extractor, and log renderer are bundled.
@@ -15,5 +16,6 @@ RC2_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$RC2_ROOT/lib/common.sh"
 . "$RC2_ROOT/lib/tools_log.sh"
 . "$RC2_ROOT/lib/env.sh"
+. "$RC2_ROOT/lib/engines.sh"
 . "$RC2_ROOT/lib/htb.sh"
 . "$RC2_ROOT/lib/run.sh"

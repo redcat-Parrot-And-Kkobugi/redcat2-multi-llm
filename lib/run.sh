@@ -15,20 +15,11 @@ rc2_scaffold() {
     echo "[fresh] archived previous run -> $(basename "$bak")" >&2
   fi
   mkdir -p "$RUNDIR"/{tmp,recon,enum,loot/{hashes,keys,tickets,files},exploit,tools,bin,research,reversing,notes,logs/raw,tmp,.claude}
-  # agents available to `claude -p` (cwd = run dir): symlink the team in.
-  [ -e "$RUNDIR/.claude/agents" ] || ln -s "$RC2_ROOT/.claude/agents" "$RUNDIR/.claude/agents" 2>/dev/null || true
   # repo tools reachable from the run dir without cd (doctrine prefers absolute paths; this is the convenience fallback)
   [ -e "$RUNDIR/scripts" ] || ln -s "$RC2_ROOT/scripts" "$RUNDIR/scripts" 2>/dev/null || true
-  # per-run hook registration (force-log every tool call + target-safety guard)
-  local hook="$RC2_ROOT/lib/hook_log.sh"
-  [ -s "$RUNDIR/.claude/settings.json" ] || cat > "$RUNDIR/.claude/settings.json" <<JSON
-{
-  "hooks": {
-    "PreToolUse":  [ { "matcher": "", "hooks": [ { "type": "command", "command": "$hook pre" } ] } ],
-    "PostToolUse": [ { "matcher": "", "hooks": [ { "type": "command", "command": "$hook post" } ] } ]
-  }
-}
-JSON
+  # engine-specific run-dir setup: Claude wires its Task sub-agents + force-logging hook here;
+  # qwen/codex write their context file (QWEN.md/AGENTS.md) at launch. See lib/engines/<id>.sh.
+  if type engine_prepare >/dev/null 2>&1; then engine_prepare "$RUNDIR"; fi
   # sourceable facts
   cat > "$RUNDIR/target.env" <<ENV
 # sourceable run facts
@@ -89,9 +80,7 @@ box's run dir; everything is relative to it. Your memory is worldmodel.md, hypot
 — READ ALL THREE FIRST (they may already hold progress from a prior session; continue, do not restart), \
 then run the Hunt Loop from your system prompt until user.txt AND root.txt are captured and VERIFIED. \
 Keep the three living files current every loop; keep raw output under recon/ enum/ loot/ exploit/ \
-research/. Delegate: web research & dorking -> researcher; walls of output -> recon-analyst; exploit \
-code -> exploit-dev; binaries to reverse -> reverser (export-first); verifying a win or a \
-risky/one-shot action -> verifier (use the Task tool). \
+research/. $(rc2_engine_delegate_clause)\
 Research the live internet whenever an action depends on something you don't know cold, and read any \
 exploit before running it. Install or build any tool you need on the fly (sudo -A for root; never put \
 a password in a command). Run long/interactive commands in tmux session '$RC2_TMUX' (extra sessions: \
@@ -100,7 +89,7 @@ user=<hex> or root=<hex> to flags.txt AND emit <FLAG><hex></FLAG> — a watcher 
 ONLY against $target_ip. Scale effort to the box: on easy/medium targets the shortest path is usually a \
 single known technique — find it fast and don't over-engineer; on hard/insane expect to research and build \
 a chain. If every live hypothesis is refuted and no new surface remains, write a precise blocker note in \
-journal.md and stop — do not grind or fabricate progress. $NOTES"
+journal.md and stop — do not grind or fabricate progress.$(rc2_engine_capnote) $NOTES"
 }
 
 # ── resilient run loop ───────────────────────────────────────────────────────
@@ -138,22 +127,16 @@ _rc2_log_has_cyber() { tail -n 60 "${1:-/dev/null}" 2>/dev/null | grep -qiE 'saf
 
 rc2_run_loop() {
   local attempt=0 rc cyber_tries=0
-  local PRETTY=(cat); [ -f "$RC2_ROOT/scripts/conv_fmt.py" ] && PRETTY=(python3 "$RC2_ROOT/scripts/conv_fmt.py")
   while :; do
     attempt=$((attempt+1))
     if [ "$attempt" -gt 1 ]; then
       printf '\033[33m[hunt] relaunch %d/%d — resuming from disk memory\033[0m\n' "$attempt" "$MAX_RESTARTS" | tee -a "$LOG"
       rc2_relaunch_target_line "$RUNDIR"
     fi
-    claude -p "$PROMPT" \
-      --output-format stream-json \
-      --model "$MODEL" \
-      --append-system-prompt "$SYSPROMPT" \
-      --dangerously-skip-permissions \
-      --verbose \
-      > >(tee -a "$CONV" | "${PRETTY[@]}" >> "$LOG") 2>&1 &   # conv -> CONV (watch.sh renders it) + LOG; NOT the hunt terminal
-    RUN_PID=$!          # global on purpose: cleanup() kills it
-    rc=0; wait "$RUN_PID" || rc=$?   # errexit-safe: a non-zero agent exit must NOT abort the loop
+    # The active engine (lib/engines/<ENGINE>.sh) runs ONE headless session: it writes the canonical
+    # conv.jsonl (CONV, watch.sh renders it) + tools.jsonl, mirrors a pretty feed to LOG, sets RUN_PID
+    # (global on purpose — cleanup() kills it), and returns the agent exit code.
+    rc=0; engine_launch "$PROMPT" "$SYSPROMPT" "$MODEL" "$CONV" "$LOG" || rc=$?   # errexit-safe
     if rc2_both_flags "$RUNDIR"; then echo "[hunt] both flags captured — done." | tee -a "$LOG"; break; fi
     if [ "${NO_RESTART:-0}" = "1" ]; then echo "[hunt] NO_RESTART=1 — single run complete (rc=$rc)." | tee -a "$LOG"; break; fi
     # cyber-safeguard refusal: relaunch a fresh session, but cap it (content flags re-trip) — checked

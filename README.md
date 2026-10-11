@@ -2,8 +2,10 @@
 
 An **autonomous offensive-research agent** for Hack The Box–style machines of **every
 difficulty, Easy through Insane** (its edge shows most on the hard ones). The engine is
-Claude Code itself; the intelligence is a compact *doctrine* that makes the agent reason
-like a researcher instead of running a checklist, scaling its effort to what the box demands.
+**pluggable** — Claude Code by default, or GLM / qwen-code / Codex / any Anthropic- or
+OpenAI-compatible endpoint (`--engine`, see [`docs/ENGINES.md`](docs/ENGINES.md)); the
+intelligence is a compact *doctrine* that makes the agent reason like a researcher instead of
+running a checklist, scaling its effort to what the box demands.
 
 > 한국어 요약: redcat2는 정해진 플레이북을 따라가던 redcat1(기법 조합형)과 달리,
 > **관찰 → 가설 → 조사 → 실험 → 검증 → 방향 재조정** 루프를 스스로 돌리는 자율 연구형
@@ -20,10 +22,17 @@ tmux/herdr, reversing, resume, observability, security, and troubleshooting.
 ## Quick start
 
 ```bash
-cp .env.example .env            # fill CLAUDE_CODE_OAUTH_TOKEN (claude setup-token)
+cp .env.example .env            # fill the token for your engine (claude: CLAUDE_CODE_OAUTH_TOKEN)
 ./hunt Blizzard                 # HTB name -> API resolves/spawns; Opus 4.8 orchestrator (default)
 ./hunt 10.10.11.42 opus "notes" # raw IP (IP-only mode if no HTB token); 2nd arg overrides the model
+./hunt --engine glm Blizzard    # swap the engine: GLM / qwen / codex / … (docs/ENGINES.md)
 ```
+
+**Swap the engine, keep everything else.** `--engine <id>` (or `ENGINE=<id>` in `.env`) picks the
+LLM runtime: `claude` (default), `glm` and `anthropic-compat` (still the claude binary → lossless),
+`qwen`, `codex`, `openai-generic`. The whole methodology, memory, oversight and HTB plumbing are
+engine-agnostic — only the agent runtime changes. Full matrix, per-engine `.env` keys and how to add
+one: [`docs/ENGINES.md`](docs/ENGINES.md).
 
 **HTB token is hands-off.** Save a devtools HAR from a logged-in `app.hackthebox.com`
 (Network tab → Save all as HAR) into your capture folder `HAR_SRC` (default
@@ -92,6 +101,7 @@ Full methodology: [`doctrine/`](doctrine/). Start at
 | **Brain** | `doctrine/*.md` | The whole methodology, concatenated into the system prompt. Prose, not code. Edit this to change how the agent thinks. |
 | **Team** | `.claude/agents/*.md` | Multi-model sub-agents: `researcher` (sonnet), `recon-analyst` (haiku), `exploit-dev` (opus), `verifier` (opus), `reverser` (opus). One file each; add a specialist by adding a file. |
 | **Memory** | `runs/<slug>/` | Three living files — `worldmodel.md` (verified facts), `hypotheses.md` (attack board), `journal.md` (decision trail) — plus raw evidence dirs. Survives context resets. |
+| **Engine** | `lib/engines/*.sh` | The pluggable LLM runtime (claude/glm/qwen/codex/…). Each profile produces the two canonical logs the rest of the system reads. `--engine <id>`. See [`docs/ENGINES.md`](docs/ENGINES.md). |
 | **Plumbing** | `hunt`, `lib/`, `scripts/`, `tools/` | Launcher, env/HTB/VPN bootstrap, bundled HTB API client, HAR token extractor, tool-logging hook, flag auto-submit. |
 
 ## Layout
@@ -116,9 +126,11 @@ redcat2/
     common.sh                colors, run-dir resolve, UTC time, flag + target.env helpers
     tools_log.sh             shared logs/tools.jsonl readers (rc2_tl_*)
     env.sh                   .env loading, SecLists
+    engines.sh               pluggable LLM-engine layer: select/validate + reactive guard
+    engines/*.sh             one profile per engine (claude, anthropic-compat, glm, qwen, codex, openai-generic)
     htb.sh                   token refresh, machine resolve/spawn, VPN pre-flight, flag watcher
     run.sh                   run-dir scaffold, prompt assembly, resilient run loop
-    hook_log.sh              force-log every tool call + result; anti-DoS repeat guard
+    hook_log.sh              force-log every tool call + result; anti-DoS repeat guard (claude)
   scripts/
     watch.sh                 live run viewer (reasoning + every tool call/result)
     oversee.sh               supervisor/critic loop -> writes supervisor.md (2nd terminal)
@@ -129,6 +141,7 @@ redcat2/
     burp.sh                  optional Burp-over-MCP (up|status|down|restart)
     install_tools.sh         one-shot Kali toolset install (core|max|--check)
     conv_fmt.py              stream-json -> readable transcript
+    normalize_stream.py      non-claude engine output -> canonical conv.jsonl + tools.jsonl
     auto_pr.sh               optional dev Stop-hook: branch->PR->merge (personal, gitignored)
     lib/htb_api.sh           HTB API client (resolve/spawn/submit, name->id)
   tools/env-setting/
@@ -179,7 +192,8 @@ runs/<slug>/
 ## Extending
 
 - **Change behavior** → edit a `doctrine/*.md` file.
-- **Add a specialist model/role** → add a `.claude/agents/<name>.md`.
+- **Swap or add an LLM engine** → `--engine <id>`, or drop a `lib/engines/<id>.sh` profile ([`docs/ENGINES.md`](docs/ENGINES.md)).
+- **Add a specialist model/role** → add a `.claude/agents/<name>.md` (Claude-engine sub-agents).
 - **Add plumbing** (reporting, a supervisor, a different lab API) → add to `lib/` and wire in
   `hunt`. Nothing about the loop assumes HTB specifically beyond `lib/bootstrap.sh`.
 

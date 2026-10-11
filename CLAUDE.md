@@ -6,9 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `redcat2` is an **autonomous offensive-research agent** that solves Hack The Box–style
 machines of **every difficulty, Easy through Insane** (the design's edge shows most on the
-hard ones). The engine is **Claude Code itself** (`claude -p` headless). The `./hunt`
-launcher executes **real commands on the attack host** against the target. **Authorized
-labs only** (HTB, your own range). Nothing is sandboxed.
+hard ones). The engine is **pluggable** (`lib/engines/*.sh`, `--engine <id>`): **Claude Code**
+(`claude -p` headless) by default, or GLM / qwen-code / Codex / any Anthropic- or OpenAI-compatible
+endpoint — see `docs/ENGINES.md`. The `./hunt` launcher executes **real commands on the attack
+host** against the target. **Authorized labs only** (HTB, your own range). Nothing is sandboxed.
 
 redcat2 is a deliberate break from its predecessor (`/home/kali/redcat`, "redcat1"), which
 followed a fixed 8-phase pipeline + per-service playbooks and stalled when a box needed
@@ -44,12 +45,15 @@ the bundled extractor writes a verified token to `.env`), resolves/spawns the bo
 API, does a VPN pre-flight, scaffolds `runs/<slug>/`, starts `oversee.sh` alongside — a herdr
 sibling pane if run inside herdr, else a `<tmux_base>_oversee` tmux session (unless `NO_OVERSEE=1`),
 builds the system prompt by
-concatenating `doctrine/*.md`, then launches `claude -p` with `--dangerously-skip-permissions`,
-`--output-format stream-json`, and the doctrine as `--append-system-prompt`. A per-run hook
-(`lib/hook_log.sh`, registered in `<run>/.claude/settings.json`) force-logs every tool call and
-its full result independent of model behavior, and blocks (exit 2) identical-command/identical-result
-repeats to guard the target against a stuck/throttle/DoS loop; a background watcher auto-submits
-captured flags. The whole
+concatenating `doctrine/*.md`, then hands prompt + doctrine to the **selected engine's
+`engine_launch`** (`lib/engines/<id>.sh`) for one headless session. For the default `claude` engine
+that is `claude -p` with `--dangerously-skip-permissions`, `--output-format stream-json` and the
+doctrine as `--append-system-prompt`, and a per-run hook (`lib/hook_log.sh`, registered in
+`<run>/.claude/settings.json`) force-logs every tool call and its full result independent of model
+behavior and blocks (exit 2) identical-command/identical-result repeats to guard the target against a
+stuck/throttle/DoS loop. Non-Claude engines (qwen/codex/…) reach the same two canonical logs via
+`scripts/normalize_stream.py` plus a reactive repeat-guard (`rc2_engine_guard_watch`); see
+`docs/ENGINES.md`. A background watcher auto-submits captured flags. The whole
 HAR → token → resolve/spawn → submit pipeline is hands-off and model-independent. The default
 orchestrator model is **Opus 4.8** (`claude-opus-4-8`); pass a 2nd arg to override. On exit `hunt`
 runs `report.sh` (writeup narrative + metrics → `writeup.md`) and `analyze_run.sh` (failure
@@ -87,6 +91,16 @@ The system has three layers; read them together:
   lives beside them under `recon/ enum/ loot/ exploit/ reversing/ research/ tools/ bin/ notes/
   logs/`. This is what lets a hunt outlive a single context window — the core requirement for
   Insane boxes. See `doctrine/40-memory-and-state.md` for the exact formats.
+
+- **The engine is `lib/engines/*.sh` (the pluggable LLM runtime).** Orthogonal to the three layers
+  above: the brain/memory/team are engine-agnostic, and only the headless agent runtime changes.
+  Each profile (`claude`, `anthropic-compat`, `glm`, `qwen`, `codex`, `openai-generic`) implements a
+  small contract (`engine_check`/`engine_prepare`/`engine_launch`/`engine_review`) whose one job is
+  to produce the two canonical logs everything downstream reads — `logs/conv.jsonl` (stream-json
+  shape) and `logs/tools.jsonl` (hook-log shape). Claude produces them natively; others normalize
+  via `scripts/normalize_stream.py`. `--engine <id>` or `ENGINE=<id>`. **To change the model/runtime,
+  pick an engine — don't touch the launcher or doctrine.** Full detail + capability matrix in
+  `docs/ENGINES.md`.
 
 ## Standalone — bundled plumbing
 
