@@ -4,33 +4,34 @@ Complete usage for every executable in the tree: the launcher, the helper script
 utilities, the token pipeline, and the sourced libraries. For the big picture read
 [`GUIDE.md`](GUIDE.md); this file is the per-tool detail (every flag, env var, and example).
 
-Conventions: run everything from the repo root (`/home/kali/redcat2`). A `<name>` argument is an
+Conventions: run everything from the repo root (`/home/kali/redcat3`). A `<name>` argument is an
 HTB machine name (case-insensitive resolution; the run dir keeps the real casing), a run **slug**,
 or an IP. Most read-only tools default to the **newest** run under `runs/` when given no argument.
 
 Contents: [hunt](#hunt) · [watch.sh](#watchsh) · [oversee.sh](#overseesh) · [report.sh](#reportsh)
 · [analyze_run.sh](#analyze_runsh) · [rag.sh](#ragsh) · [machine.sh](#machinesh) ·
 [burp.sh](#burpsh) · [install_tools.sh](#install_toolssh) · [auto_pr.sh](#auto_prsh) ·
-[conv_fmt.py](#conv_fmtpy) · [htb_api.sh](#scriptslibhtb_apish) · [token pipeline](#token-pipeline)
-· [libraries](#libraries-sourced-not-run) · [PATH launchers](#path-launchers-reversing)
+[conv_fmt.py](#conv_fmtpy) · [normalize_stream.py](#normalize_streampy) · [htb_api.sh](#scriptslibhtb_apish) · [token pipeline](#token-pipeline)
+· [engines](#engines) · [libraries](#libraries-sourced-not-run) · [PATH launchers](#path-launchers-reversing)
 
 ---
 
 ## `hunt`
 
-The launcher. Runs one autonomous hunt (headless Claude Code) against a target until `user.txt` +
-`root.txt`, or a written blocker.
+The launcher. Runs one autonomous hunt (headless; the engine selected by `--engine`/`ENGINE`,
+Claude Code by default) against a target until `user.txt` + `root.txt`, or a written blocker.
 
 ```
-./hunt [--fresh] <machine_name|ip> [orchestrator_model] [extra notes]
+./hunt [--fresh] [--engine <id>] <machine_name|ip> [orchestrator_model] [extra notes]
 ```
 
 | arg | default | meaning |
 |---|---|---|
 | `<machine_name\|ip>` | — (required) | HTB name (API resolves + spawns; needs a token) or raw IP (IP-only mode: no spawn/submit) |
-| `[orchestrator_model]` | `opus` | orchestrator model; sub-agents pick their own |
+| `[orchestrator_model]` | engine default | orchestrator model; defaults to the selected engine's default (claude → `claude-opus-4-8`); sub-agents pick their own (Claude engine) |
 | `[extra notes]` | — | free-text hint appended to the launch prompt |
 | `--fresh` | — | archive any existing run for this target to `runs/<slug>.bak.<epoch>`, start clean |
+| `--engine <id>` | `claude` | LLM engine (or `ENGINE=<id>` env/`.env`; CLI/env wins over `.env`). See [engines](#engines) / [ENGINES.md](ENGINES.md) |
 
 **Environment toggles**
 
@@ -42,7 +43,10 @@ The launcher. Runs one autonomous hunt (headless Claude Code) against a target u
 | `NO_STOP` | 0 | `1` = on solve, keep the HTB machine up (default: terminate it) |
 | `VPN_AUTOFIX` | 0 | `1` = if pre-flight finds the wrong VPN server (HTB_OVPN mismatch, or target routes but host-unreachable), auto-reconnect to `HTB_OVPN` |
 | `CYBER_MAX_RETRIES` | 3 | cyber-safeguard relaunches before the loop stops (caps churn on content flags) |
-| `CYBER_FALLBACK_MODEL` | — | on a cyber-safeguard flag, relaunch the orchestrator with this less-restricted model |
+| `CYBER_FALLBACK_MODEL` | — | on a cyber-safeguard flag, relaunch the orchestrator with this less-restricted model (Claude engine) |
+| `ENGINE` | `claude` | LLM engine/preset (same as `--engine`); see [engines](#engines) |
+| `ENGINE_GUARD` | auto | `1`/`0` reactive anti-DoS guard for non-hook engines (default on for native-CLI engines) |
+| `REDCAT_REPEAT_LIMIT` | 3 (hook) / 3 (guard) | identical guarded-command+result repeats tolerated before block (Claude hook) / kill (reactive guard) |
 | `FLAG_INTERVAL` | 300 | flag auto-submit watcher poll cadence (s) |
 | `OVERSEE_INTERVAL` | 600 | supervisor review cadence (s) |
 | `STATUS_INTERVAL` | 600 | `status.md` snapshot cadence (s) |
@@ -333,14 +337,36 @@ AUTO_PR_MERGE=merge bash scripts/auto_pr.sh      # manual one-off, merge commit
 
 ## `conv_fmt.py`
 
-Internal renderer: turns `claude -p --output-format stream-json` (one JSON event per line) into
-readable, colored lines. Reads JSONL on stdin, writes line-buffered to stdout. Never raises on a
-bad line (garbage passes through dim). Used by `watch.sh` (with `--no-tools` to show only
-reasoning). Falls back to raw `cat` if unavailable.
+Internal renderer: turns stream-json (one JSON event per line — what the Claude engine emits and
+what `normalize_stream.py` produces for other engines) into readable, colored lines. Reads JSONL on
+stdin, writes line-buffered to stdout. Never raises on a bad line (garbage passes through dim). Used
+by `watch.sh` (with `--no-tools` to show only reasoning). Falls back to raw `cat` if unavailable.
 
 ```bash
 tail -F runs/Management/logs/conv.jsonl | python3 scripts/conv_fmt.py            # full
 tail -F runs/Management/logs/conv.jsonl | python3 scripts/conv_fmt.py --no-tools # reasoning only
+```
+
+---
+
+## `normalize_stream.py`
+
+Internal adapter for the **non-Claude engines**. The Claude engine emits the canonical
+`logs/conv.jsonl` natively and its hook writes `logs/tools.jsonl`; qwen/gemini/codex/openai-generic
+pipe their native output through this script, which rebuilds **both** canonical artifacts so every
+downstream tool (`watch.sh`, `conv_fmt.py`, `oversee.sh`, `report.sh`, `analyze_run.sh`, status
+writer) works unchanged:
+
+- stdout → canonical `conv.jsonl` events (the subset `conv_fmt.py` renders: assistant text/thinking,
+  tool_use, tool_result, result) — the engine adapter tees this into `conv.jsonl`;
+- `<rundir>/logs/tools.jsonl` → the hook schema (pre/post: ts/tool/command/input/exit/out_bytes/out_file),
+  with each tool's full output dumped to `logs/raw/`.
+
+It's called by the engine adapters, not by hand. Defensive: unknown JSON shapes and plain-text lines
+degrade to assistant text, so logging never fully breaks across CLI versions.
+
+```
+<engine> … | python3 scripts/normalize_stream.py --engine qwen|gemini|codex|auto --rundir .
 ```
 
 ---
@@ -381,19 +407,46 @@ tools/env-setting/check_token.sh
 
 ---
 
+## Engines
+
+The pluggable LLM runtime. Select with `--engine <id>` or `ENGINE=<id>` (CLI/env wins over `.env`).
+Everything else is engine-agnostic — the whole contract is "produce `logs/conv.jsonl` +
+`logs/tools.jsonl`". The **full matrix, per-engine `.env` keys, capability differences and how to add
+one live in [`docs/ENGINES.md`](ENGINES.md)**; this is the quick index.
+
+| id / preset | binary | sub-agents | guard | fidelity |
+|---|---|---|---|---|
+| `claude` *(default)* | `claude` | Task | hook (blocks pre-run) | full |
+| `anthropic-compat`, `glm`, `kimi`/`moonshot` | `claude` | Task | hook (blocks) | **lossless** |
+| `qwen`, `gemini`, `codex`, `openai-generic` | that CLI | inline | reactive (kills) | native adapter |
+| presets `openrouter` `deepseek` `dashscope` `groq` `together` `mistral` `ollama` | `qwen` | inline | reactive | native adapter |
+
+```bash
+./hunt --engine qwen 10.10.11.42          # native qwen-code
+./hunt --engine openrouter Blizzard       # OpenRouter preset (set OPENROUTER_API_KEY)
+ENGINE=kimi ./hunt Blizzard               # Kimi via the claude binary (lossless)
+```
+
+Files: `lib/engines.sh` (select/validate `rc2_engine_select`, capability-aware prompt fragments,
+reactive guard `rc2_engine_guard_watch`), `lib/engines/<id>.sh` (one profile each, auto-discovered),
+`lib/engines/_providers.sh` (the named-preset table, `rc2_provider_lookup`).
+
+---
+
 ## Libraries (sourced, not run)
 
 Loaded by `lib/bootstrap.sh`; edit the function, not the launcher.
 
 | file | provides |
 |---|---|
-| `lib/bootstrap.sh` | library loader; sets `$RC2_ROOT`, sources the rest |
+| `lib/bootstrap.sh` | library loader; sets `$RC2_ROOT`, sources the rest (common → tools_log → env → engines → htb → run) |
 | `lib/common.sh` | ANSI colors, `rc2_resolve_rundir`, `rc2_to_epoch`, `rc2_utc`, `rc2_load_target`, and the flag helpers (`RC2_FLAG_RE`, `rc2_flag_value`, `rc2_hex_in`, `rc2_both_flags`) |
 | `lib/tools_log.sh` | shared `logs/tools.jsonl` readers (`rc2_tl_posts`/`_count`/`_first_ts`/`_last_ts`/`_dur_ms`/`_recent`) used by report/analyze/status/flag-scan |
-| `lib/env.sh` | `.env` loading, SecLists (flag helpers now live in `common.sh`) |
+| `lib/env.sh` | `.env` loading, SecLists (engine auth is validated per-engine in `engine_check`, not here) |
+| `lib/engines.sh` + `lib/engines/*.sh` | the pluggable engine layer (see [engines](#engines)); `_providers.sh` holds the named presets |
 | `lib/htb.sh` | token refresh, machine resolve/spawn, VPN pre-flight, and `rc2_flag_watcher` — auto-submits user/root flags via two channels (`flags.txt` + enforced scan of logged `user.txt`/`root.txt` reads), persistent dedup in `logs/.submitted`, retry on auth-rejected submit |
-| `lib/run.sh` | run-dir scaffold (the case-preserving slug), prompt assembly, resilient run loop, status writer, oversee launch |
-| `lib/hook_log.sh` | per-run PreToolUse/PostToolUse hook: force-logs every call to `logs/tools.jsonl` + `logs/raw/`, and blocks (exit 2) identical-command/identical-result repeats (anti-stuck/throttle/DoS) |
+| `lib/run.sh` | run-dir scaffold (the case-preserving slug), prompt assembly, resilient run loop (`engine_launch`), status writer, oversee launch |
+| `lib/hook_log.sh` | **Claude-engine** per-run PreToolUse/PostToolUse hook: force-logs every call to `logs/tools.jsonl` + `logs/raw/`, and blocks (exit 2) identical-command/identical-result repeats (anti-stuck/throttle/DoS). Other engines get the same logging via `normalize_stream.py` and a reactive kill-guard |
 
 ---
 

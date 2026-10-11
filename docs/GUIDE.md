@@ -1,14 +1,16 @@
 # redcat2 — Full Guide
 
 An autonomous offensive-research agent for Hack The Box–style machines (Easy → Insane).
-The engine is Claude Code headless (`claude -p`); the intelligence is a compact **doctrine**
-that makes the agent reason like a researcher — observe → hypothesize → research → experiment
-→ verify → reflect — rather than run a playbook. **Authorized labs only.** `./hunt` executes
-real commands against the target with `--dangerously-skip-permissions`.
+The engine is **pluggable** — Claude Code headless by default (`claude -p`), or GLM / qwen-code /
+Gemini / Codex / any Anthropic- or OpenAI-compatible endpoint via `--engine` (see §3 and
+[`docs/ENGINES.md`](ENGINES.md)); the intelligence is a compact **doctrine** that makes the agent
+reason like a researcher — observe → hypothesize → research → experiment → verify → reflect —
+rather than run a playbook. **Authorized labs only.** `./hunt` executes real commands against the
+target with `--dangerously-skip-permissions`.
 
 - [1. Quick start](#1-quick-start)
 - [2. One-time setup](#2-one-time-setup)
-- [3. The `hunt` command + env toggles](#3-the-hunt-command--env-toggles)
+- [3. The `hunt` command + engines + env toggles](#3-the-hunt-command)
 - [4. How it thinks (the Hunt Loop + doctrine)](#4-how-it-thinks)
 - [5. Sub-agents](#5-sub-agents)
 - [6. The run directory & living memory](#6-the-run-directory--living-memory)
@@ -27,10 +29,11 @@ real commands against the target with `--dangerously-skip-permissions`.
 ## 1. Quick start
 
 ```bash
-cd /home/kali/redcat2
-cp .env.example .env                 # fill CLAUDE_CODE_OAUTH_TOKEN (claude setup-token)
+cd /home/kali/redcat3
+cp .env.example .env                 # pick ENGINE + fill its token (claude: CLAUDE_CODE_OAUTH_TOKEN)
 ./hunt Blizzard                      # HTB name → resolve/spawn → run (Opus 4.8 orchestrator)
 ./hunt 10.10.11.42 sonnet "web on 443 looks custom"   # raw IP + cheaper model + a hint
+./hunt --engine glm Blizzard         # swap the engine (GLM/qwen/gemini/codex/presets — §3, ENGINES.md)
 ```
 
 Watch it live in a second terminal: `scripts/watch.sh`. Re-run the same target to resume.
@@ -46,7 +49,8 @@ Copy `.env.example` → `.env` and fill:
 
 | key | needed for | how to get it |
 |---|---|---|
-| `CLAUDE_CODE_OAUTH_TOKEN` | **required** — the agent engine | `claude setup-token` |
+| `ENGINE` | which LLM runtime drives the hunt (default `claude`) | one of the engines/presets in §3 / [ENGINES.md](ENGINES.md) |
+| engine auth | **required** — depends on `ENGINE` | claude: `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`); others: that engine's key (GLM_API_KEY, OPENAI_API_KEY, a preset's `*_API_KEY`, …) |
 | `HTB_TOKEN` | name resolve, spawn, flag submit | auto from a HAR (below); optional for IP-only |
 | `SECLISTS_DIR` | wordlists (`$SECLISTS`) | path to SecLists (default `~/files_etc/SecLists`) |
 | `SUDO_PASS` | non-interactive `sudo -A` (apt/VPN/hosts) | your sudo password (optional) |
@@ -79,14 +83,37 @@ Log in to `app.hackthebox.com`, open DevTools → Network → **Save all as HAR*
 ## 3. The `hunt` command
 
 ```
-./hunt [--fresh] <machine_name|ip> [orchestrator_model] [extra notes]
+./hunt [--fresh] [--engine <id>] <machine_name|ip> [orchestrator_model] [extra notes]
 ```
 
 - **`<machine_name|ip>`** — an HTB name (resolved + spawned via the API; needs a token) or a raw
   IP (IP-only mode: no spawn/submit).
-- **`[orchestrator_model]`** — the orchestrator model; default `claude-opus-4-8` (Opus 4.8). Sub-agents pick their own.
+- **`[orchestrator_model]`** — the orchestrator model; defaults to the **selected engine's** default
+  (claude → `claude-opus-4-8`). Sub-agents pick their own (Claude engine only).
 - **`[extra notes]`** — free-text hint appended to the launch prompt.
 - **`--fresh`** — archive any existing run for this target and start clean.
+- **`--engine <id>`** — which LLM engine drives the hunt (or `ENGINE=<id>` in `.env`/env; the CLI/env
+  value wins over `.env`). Default `claude`.
+
+### Engine selection
+
+Everything except the headless agent runtime is engine-agnostic, so you can swap the model/CLI and
+keep the whole methodology, memory, oversight and HTB plumbing. Full matrix, per-engine `.env` keys,
+capability differences and how to add one: [`docs/ENGINES.md`](ENGINES.md).
+
+| id | binary | notes |
+|---|---|---|
+| `claude` *(default)* | `claude` | full fidelity: Task sub-agents + hook-based force-logging & pre-tool anti-DoS block |
+| `anthropic-compat` / `glm` / `kimi` | `claude` | the claude binary against an Anthropic-compatible endpoint — **lossless** (hooks + sub-agents intact) |
+| `qwen` / `gemini` / `codex` | `qwen`/`gemini`/`codex` | native adapters; output normalized to the canonical logs; sub-agent roles fold inline; reactive (kill-on-repeat) guard |
+| `openai-generic` | `qwen` | any OpenAI-compatible endpoint (local vLLM/Ollama, DashScope, LiteLLM, …) |
+| **presets** | — | `openrouter` `deepseek` `dashscope` `groq` `together` `mistral` `ollama` `kimi` — `ENGINE=<name>` picks the endpoint + default model; set only that provider's `*_API_KEY` |
+
+```bash
+./hunt --engine qwen 10.10.11.42           # qwen-code CLI
+./hunt --engine openrouter Blizzard        # OpenRouter (set OPENROUTER_API_KEY)
+ENGINE=kimi ./hunt Blizzard                # Kimi via the claude binary (lossless)
+```
 
 ### Environment toggles
 
@@ -109,10 +136,11 @@ Log in to `app.hackthebox.com`, open DevTools → Network → **Save all as HAR*
 | `FRESH` | — | same as `--fresh` |
 
 ### Launch sequence (what `./hunt` does)
-load `.env` → refresh HTB token from newest HAR if stale → resolve/spawn the box (wait up to 15×3 min) →
+load `.env` → select + validate the engine (`rc2_engine_select` + `engine_check`) → refresh HTB token from newest HAR if stale → resolve/spawn the box (wait up to 15×3 min) →
 VPN pre-flight (`openvpn --daemon` if `HTB_OVPN` set) → scaffold `runs/<slug>/` → start the flag
 auto-submitter, the `status.md` writer, and the supervisor (herdr pane or tmux) → build the
-system prompt from `doctrine/*.md` → run `claude -p` in the resilient loop → on exit write
+system prompt from `doctrine/*.md` → run the **selected engine** (`engine_launch`; `claude -p` for
+the default) in the resilient loop → on exit write
 `writeup.md` + `failure_analysis.*` and a final `status.md`. **On a solve** (both flags) it also
 **terminates the HTB machine** (unless `NO_STOP=1`) and tears down the run's tmux sessions;
 otherwise state is preserved for resume.
@@ -155,7 +183,10 @@ launcher.
 ## 5. Sub-agents
 
 Claude Code native sub-agents in `.claude/agents/`, each on a model suited to its job. The
-orchestrator (opus) delegates via the Task tool.
+orchestrator (opus) delegates via the Task tool. **Claude-engine only** (`claude`/`anthropic-compat`/
+`glm`/`kimi`): the native-CLI engines (`qwen`/`gemini`/`codex`/`openai-generic`/presets) have no Task
+tool, so these roles are **folded inline** — a prompt note (`rc2_engine_capnote`) tells the single
+agent to perform each role itself with the same discipline. See [ENGINES.md](ENGINES.md).
 
 | agent | model | use for |
 |---|---|---|
@@ -216,16 +247,19 @@ Run from the repo root. Most take a run slug/name/IP, defaulting to the newest r
 | `scripts/burp.sh` | `scripts/burp.sh up|status|down|restart` | optional Burp headless over MCP; registers `mcp__burp__*`. Needs `BURP_MCP_TOKEN` |
 | `scripts/install_tools.sh` | `scripts/install_tools.sh [core|max|--check]` | install the Kali toolset |
 | `scripts/auto_pr.sh` | (Stop hook) | on a file-changing turn: branch → commit → push → PR → merge to `main` via `gh`. No-op on a clean tree. `AUTO_PR_DISABLE=1`, `AUTO_PR_MERGE`, `AUTO_PR_MODEL`. Dev-workflow only — nothing to do with a hunt. See [TOOLS.md](TOOLS.md) |
-| `scripts/conv_fmt.py` | (internal) | renders `claude -p` stream-json into a readable transcript |
+| `scripts/conv_fmt.py` | (internal) | renders stream-json (`conv.jsonl`) into a readable transcript |
+| `scripts/normalize_stream.py` | (internal) | non-Claude engine output → canonical `conv.jsonl` + `tools.jsonl` + `raw/` |
 | `scripts/lib/htb_api.sh` | `scripts/lib/htb_api.sh {profile|active|spawn|terminate|reset|own}` | raw HTB API client (sourceable or CLI) |
 | `tools/env-setting/set_token_from_har.sh` | `… <file.har>` | extract + verify the labs token from a HAR → `.env` |
 | `tools/env-setting/check_token.sh` | `…` | validate the current token/env against the live API |
 
 Library (sourced, not run directly): `lib/bootstrap.sh` (loader; chain: common → tools_log → env →
-htb → run), `lib/common.sh` (colors, run-dir resolve, UTC time, flag + target.env helpers),
+engines → htb → run), `lib/common.sh` (colors, run-dir resolve, UTC time, flag + target.env helpers),
 `lib/tools_log.sh` (shared `logs/tools.jsonl` readers, `rc2_tl_*`), `lib/env.sh` (.env, SecLists),
-`lib/htb.sh` (token/resolve/spawn/VPN pre-flight/flag watcher), `lib/run.sh` (scaffold, prompts, run
-loop, status writer, oversee launch), `lib/hook_log.sh` (per-tool-call logging hook + anti-DoS repeat guard).
+`lib/engines.sh` (engine select/validate, capability-aware prompt, reactive guard) + `lib/engines/*.sh`
+(one profile per engine) + `lib/engines/_providers.sh` (named API presets), `lib/htb.sh`
+(token/resolve/spawn/VPN pre-flight/flag watcher), `lib/run.sh` (scaffold, prompts, run loop, status
+writer, oversee launch), `lib/hook_log.sh` (Claude per-tool-call logging hook + pre-tool anti-DoS block).
 
 **Full per-tool usage** — every flag, env knob, and example for the above — is in
 [`docs/TOOLS.md`](TOOLS.md). This table is the index; that file is the reference.
@@ -320,8 +354,12 @@ drive the real service with the exploit `exploit-dev` builds.
 - **Passwords never hit a command line.** Root actions use `sudo -A` via an askpass helper that
   reads `$SUDO_PASS` from the environment, so the logging hook can't capture it. (Note:
   `SUDO_PASS=kali` is the Kali default — change it on a real host.)
-- **Target-safety guard:** the hook blocks an identical scan command that keeps returning the
-  identical result (stuck/throttle/DoS), and reverse-shell listeners are exempt.
+- **Target-safety guard:** on the Claude engine the hook **blocks (before it runs)** an identical
+  scan command that keeps returning the identical result (stuck/throttle/DoS); reverse-shell
+  listeners are exempt. Native-CLI engines have no pre-tool hook, so a reactive watchdog
+  (`rc2_engine_guard_watch`) instead **kills the session** on a confirmed repeat loop and resumes
+  from disk (`ENGINE_GUARD=0` to disable). The no-spoiler block is Claude-only; for other engines
+  that discipline lives in `doctrine/00-prime-directive.md`.
 - **Untrusted inputs:** downloaded exploits/binaries live in their own dir, are read before
   running, and are passed as arguments — never executed from inside their directory.
 
@@ -347,7 +385,9 @@ drive the real service with the exploit `exploit-dev` builds.
 ## 14. Extending
 
 - **Change behavior** → edit a `doctrine/*.md` file (it's the system prompt).
-- **Add a specialist model/role** → add `.claude/agents/<name>.md`.
+- **Swap or add an LLM engine** → `--engine <id>`, or drop a `lib/engines/<id>.sh` profile / add a
+  row to `lib/engines/_providers.sh` ([`docs/ENGINES.md`](ENGINES.md)).
+- **Add a specialist model/role** → add `.claude/agents/<name>.md` (Claude-engine sub-agents).
 - **Add plumbing** → a function in the right `lib/*.sh`, wired in `hunt`; a standalone helper in
   `scripts/`. Nothing assumes HTB beyond `lib/htb.sh` + `scripts/lib/htb_api.sh`.
 - **Workflow:** changes land via a feature branch → PR → squash-merge (commits are unsigned).
@@ -361,16 +401,17 @@ drive the real service with the exploit `exploit-dev` builds.
 ## 15. File map
 
 ```
-redcat2/
+redcat3/                    (repo root = work dir)
   hunt                      launcher
   CLAUDE.md README.md OVERSEER.md .env.example .gitignore
-  docs/GUIDE.md docs/TOOLS.md   this guide + the full per-tool reference
+  docs/GUIDE.md docs/TOOLS.md docs/ENGINES.md   this guide + per-tool reference + engine matrix
   doctrine/00..60           the brain (system prompt)
-  .claude/agents/           researcher recon-analyst exploit-dev verifier reverser
+  .claude/agents/           researcher recon-analyst exploit-dev verifier reverser (Claude engine)
   .claude/settings.local.json   personal auto-PR Stop hook       (gitignored)
-  lib/                      bootstrap common tools_log env htb run hook_log
+  lib/                      bootstrap common tools_log env engines htb run hook_log
+  lib/engines/              claude anthropic-compat glm qwen gemini codex openai-generic + _providers (presets)
   reference/surface-signals.md  observation→environment→direction (consulted when ports are thin)
-  scripts/                  watch oversee report analyze_run rag machine burp install_tools conv_fmt auto_pr
+  scripts/                  watch oversee report analyze_run rag machine burp install_tools conv_fmt normalize_stream auto_pr
   scripts/lib/htb_api.sh    HTB API client
   tools/env-setting/        set_token_from_har check_token
   har/                      drop HARs here            (gitignored)

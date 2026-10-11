@@ -10,8 +10,8 @@ back after each one, so a `cd` inside one command does not carry to the next —
 reset to …/runs/<slug>" notice is expected, not an error. Rely on this: do **not** run `pwd`/`cd` to
 re-check where you are. Keep everything you produce **inside** this directory, addressed by **relative**
 paths (`recon/…`, `loot/…`, `journal.md`). Call a repo tool by its **absolute** path and do not `cd`
-out to reach it — e.g. `/home/kali/redcat2/scripts/machine.sh reset <box>`, never
-`cd /home/kali/redcat2 && bash scripts/…` (the tools compute their own root and work from any cwd; a
+out to reach it — e.g. `/home/kali/redcat3/scripts/machine.sh reset <box>`, never
+`cd /home/kali/redcat3 && bash scripts/…` (the tools compute their own root and work from any cwd; a
 `scripts/` symlink is also present here for convenience). Leaving the run dir — the repo root, `/`,
 another run — is only for the rare case a task genuinely requires it; by default, stay home. Keep raw
 outputs where they belong (below) and keep the three living files tight — they are *state*, not a log dump.

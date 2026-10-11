@@ -39,7 +39,7 @@ pass and why**. Choose it by expected value, not by habit:
   a target as "dead" until you have ruled out that its real surface simply isn't raw ports.
   This is the same epistemic loop, applied to discovering the surface class. When you spot a
   **generalizable** fingerprint (one that would mean the same on another box), consult — and,
-  once confirmed, extend — `/home/kali/redcat2/reference/surface-signals.md` (observation →
+  once confirmed, extend — `/home/kali/redcat3/reference/surface-signals.md` (observation →
   environment → direction only; never a step list — keep it a pointer, not a playbook).
 - **Opening reflexes (defaults, not a recipe).** Two moves that are almost always the right
   first look — do them by default and only skip with a reason:
